@@ -1,0 +1,54 @@
+name: Grade API CI
+
+# 教程第 5 页：监听 main 的 push，以及目标分支为 main 的 pull_request。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  api:
+    name: api
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the commit under test
+        uses: actions/checkout@v4
+        with:
+          # build.cjs 用 git rev-parse HEAD 写 revision.txt，需要完整提交号
+          fetch-depth: 0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies from the lock file
+        run: npm ci
+
+      - name: Build the tested artifact and stamp the revision
+        run: npm run build
+
+      # check.cjs 在临时端口启动 dist 里的制品，再用 Newman 跑同一份集合；
+      # Newman 断言失败会返回非零退出码，这一步随之变红。
+      - name: Run npm test
+        run: npm test
+
+      # always()：测试失败后仍尝试上传报告，用于定位哪条断言失败。
+      - name: Save Newman report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newman-report
+          path: reports/newman.xml
+          if-no-files-found: warn
+
+      # 只有 success() + push + refs/heads/main 三个条件同时成立才交付应用制品。
+      - name: Deliver tested application
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: grade-api-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
